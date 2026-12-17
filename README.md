@@ -9,6 +9,14 @@ actually *looks* like kung fu.
 
 Open `index.html` in any modern browser. Press **SPACE**. Try to survive.
 
+## Run and publish
+
+**One-time setup:** In **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions**. If the workflow is already on `master`, open **Actions → Build and publish Stickageddon → Run workflow** and select `master` to publish immediately.
+
+Push changes to `src/index.template.html` or `src/game/`, not hand edits to `index.html`. GitHub Actions rebuilds the game and runs the browser tests on every branch push. Only a passing `master` build publishes to Pages, and only the generated `index.html` goes online. The workflow does not commit the result back to the branch.
+
+For a local preview, run `node tools/build.mjs` and open `index.html`. Use `node tools/build.mjs --check` to check whether your local copy is current. To run the browser tests, use `node tests/smoke.mjs` with Node.js 24 and Chrome or Chromium installed.
+
 ---
 
 ## The Legend of the Last Lotus Fist
@@ -77,7 +85,9 @@ smear. Physics does the rest of your kill-count for you.
 
 A brick courtyard with **five floating stone platforms** in a staggered pyramid
 (ground → two side ledges → two mid → one high perch). They are **one-way** — you fall
-up through them and land on top. They are not decoration:
+up through them and land on top. Swept crossings catch fast falls, while rising actors pass
+through; the player and both standing and knocked-down enemies can land on them. Corpse
+vertices keep their separate ragdoll platform response. They are not decoration:
 
 - The **Lotus Fist** uses them to reset, dodge, stomp from a height, and pick off archers.
 - **The enemies use them too.** Melee fighters *hop after you* the moment you go up; the
@@ -107,9 +117,10 @@ interrupt it.
 Fighters drop what they carry — walk over a bobbing pickup to arm yourself (`+STAFF` /
 `+AXE` / `+STARS`). Your bare-knuckle moves stay; weapons *add reach and a flourish*:
 
-- **Staff** — a long brown bo held in a diagonal guard; bigger spin-kick arc, longer
-  sweeping strikes.
-- **Axe** — grey blade; the spin kick cleaves; big, satisfying, gibs for days.
+- **Staff** — a long brown bo held in a diagonal guard; configured punches and spins have
+  longer reach and sweeping arcs.
+- **Axe** — grey blade; slower, heavier attacks with a cleaving spin and hard knockback.
+  Unarmed timing and damage stay unchanged.
 - **Shurikens** — the thrown kind. `B` becomes a ranged star with a proper cock-and-whip
   throwing pose. Great for the fat Ogre you can't reach, terrible when a Ninja is in your
   face.
@@ -120,11 +131,15 @@ You carry one weapon at a time; grab another to swap.
 
 ## How it's built
 
-- **One file**, `index.html` (~1200 lines, zero dependencies, no build step, no network).
+- **One-file runtime**, `index.html` (generated, zero dependencies, no external assets or
+  network calls). Source is split into `src/game/` fragments and assembled with the
+  dependency-free `node tools/build.mjs` script.
 - Canvas 2D on a 480×270 backbuffer, blitted 2× with `image-rendering: pixelated`.
-- Hand-rolled engine: a fixed-ish step, gravity, one-way platform sweeps,
-  and a tiny **Verlet ragdoll** solver for the corpses (skulls, hips, feet, hands linked by
-  distance constraints → floppy, bouncy, wall-sticking dead).
+- Hand-rolled engine: a fixed 1/60-second simulation step, at most four catch-up ticks per
+  animation frame, swept one-way platform landings, and a tiny **Verlet ragdoll** solver
+  for corpses (skulls, hips, feet, hands linked by distance constraints → floppy, bouncy,
+  wall-sticking dead). Rendering stays once per animation frame; long-tab catch-up is
+  bounded.
 - **Two-segment limbs**: each pose is `[upperAngle, jointBend]`, mirrored by facing, so
   every strike has an elbow and a knee. Attack poses *snap* fast and recover slower —
   the whole "kung fu" feel is that asymmetric timing, not the pixels.

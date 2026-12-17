@@ -100,8 +100,13 @@ addEventListener('keydown',e=>{
   if(!keys[c])pressed[c]=true;
   keys[c]=true;
   if(c==='Space')onSpace();
-  if(c==='KeyT'){muted=!muted;say(muted?'MUTED':'SOUND ON')}
-  if(c==='KeyP'&&G.mode==='play')G.paused=!G.paused;
+  // Toggle keys are edge-triggered: ignore browser auto-repeat so holding P/T
+  // cannot flicker pause/mute. Held movement is unaffected (keys[] still set,
+  // and pressed[] was already edge-guarded above).
+  if(!e.repeat){
+    if(c==='KeyT'){muted=!muted;say(muted?'MUTED':'SOUND ON')}
+    if(c==='KeyP'&&G.mode==='play')G.paused=!G.paused;
+  }
 });
 addEventListener('keyup',e=>{keys[e.code]=false});
 
@@ -281,9 +286,41 @@ function drawStick(p,st){
   else if(st.weapon&&st.wArm===1)drawWeapon(p,armF,st);
   return{armF,armB};
 }
+function drawPlayerAttack(p,st){
+  if(!st.at)return;
+  const nm=st.at.name,c=st.at.cfg||ATK[nm],tt=st.st/c.dur;
+  p.strokeStyle=C.ink;p.fillStyle=C.ink;p.lineWidth=1;
+  if(c.vfx==='sweep'){ // staff: long broad sweep arc, radius from cfg reach
+    const R=(c.range||24)+4,sp=tt*Math.PI*1.6-.8;
+    p.beginPath();p.arc(st.x,st.y-11,R,sp,sp+1.6);p.stroke();
+    p.beginPath();p.arc(st.x,st.y-11,R-4,sp+.3,sp+1.3);p.stroke();
+  }else if(c.vfx==='cleave'){ // axe: heavy telegraphed chop, blade arc from overhead
+    const sw=clamp((tt-c.a0)/(Math.max(c.a1,c.dur&&.9)-c.a0+.001),0,1),R=(c.range||22)+3;
+    p.lineWidth=2;
+    p.beginPath();p.arc(st.x,st.y-11,R,Math.PI*-.85+sw*1.1,Math.PI*-.2+sw*1.1);p.stroke();
+    p.lineWidth=1;
+  }else if(nm==='punch'){
+    const ext=clamp(1-Math.abs(tt-.5)*2,0,1);
+    p.fillRect((st.x+st.face*6)|0,(st.y-13)|0,st.face*(2+10*ext),1);
+  }else if(nm==='kick'||nm==='fly'){
+    p.beginPath();
+    if(st.face>0)p.arc(st.x,st.y-10,14,-.6,.6);else p.arc(st.x,st.y-10,14,Math.PI-.6,Math.PI+.6);
+    p.stroke();
+  }else if(nm==='spin'){
+    const R=st.weapon?20:16;
+    p.beginPath();p.arc(st.x,st.y-11,R,tt*TAU*2,tt*TAU*2+2);p.stroke();
+    p.beginPath();p.arc(st.x,st.y-11,R-5,tt*TAU*2+3,tt*TAU*2+5);p.stroke();
+  }else if(nm==='stomp'){
+    for(let i=0;i<3;i++)p.fillRect((st.x-4+i*4)|0,(st.y+2)|0,1,4);
+  }
+}
 
 // ---------------------------------------------------------------- ragdoll
-function ragVert(x,y,vx,vy,r,m){return{x,y,px:x-vx/60,py:y-vy/60,r,m}}
+// Fixed simulation step the ragdoll Verlet solver assumes (99-main-loop.js
+// runs the RAF accumulator; ragTick is only ever called with RAG_DT, or 0
+// while paused/title so edges are consumed without advancing the frozen world).
+const RAG_DT=1/60;
+function ragVert(x,y,vx,vy,r,m){return{x,y,px:x-vx*RAG_DT,py:y-vy*RAG_DT,r,m}}
 function newRagdoll(st,vx,vy){
   const s=st.face;
   return{
@@ -300,10 +337,16 @@ function newRagdoll(st,vx,vy){
     color:st.ragColor||C.ink,
   };
 }
+// 2D owns the RAF fixed-step accumulator (99-main-loop.js): during gameplay
+// ragTick receives exactly the fixed step (RAG_DT) at timeScale=1, so the
+// per-tick Verlet damping below is constant and the solver never depends on
+// the display refresh rate. dt=0 calls (paused) advance nothing; hitStop/
+// slow-mo briefly scale dt (2A's simulateFrame) as an intentional effect.
 function ragTick(rd,dt){
   rd.t+=dt;rd.deadT+=dt;
   if(rd.stuck){rd.stuck-=dt;if(rd.stuck<=0){rd.verts[0].x=clamp(rd.verts[0].x,10,W-10);rd.splatTimer=1.2}return}
   for(const v of rd.verts){
+    // constant per-tick damping (.99 @60Hz) + fixed gravity term (GRAV*dt*dt*.55)
     const nx=v.x+(v.x-v.px)*.99,ny=v.y+(v.y-v.py)*.99+GRAV*dt*dt*.55;
     v.px=v.x;v.py=v.y;v.x=nx;v.y=ny;
   }
@@ -328,10 +371,11 @@ function ragTick(rd,dt){
       if(i===2||i===3)for(const pl of PLAT)
         if(v.x>pl.x&&v.x<pl.x+pl.w&&v.py<=pl.y&&v.y>=pl.y-.5)gy=pl.y;
       if(v.y>gy-v.r){
-        const vx=(v.x-v.px)*60,vy=(v.y-v.py)*60;
+        // velocities in px/s via the fixed step (RAG_DT == 1/60)
+        const vx=(v.x-v.px)/RAG_DT,vy=(v.y-v.py)/RAG_DT;
         v.y=gy-v.r;
-        v.py=v.y+(vy<200?vy*.25:vy*.55)/60;
-        v.px=v.x-(vx*.6)/60;
+        v.py=v.y+(vy<200?vy*.25:vy*.55)*RAG_DT;
+        v.px=v.x-(vx*.6)*RAG_DT;
         if(i===0&&vy>260){blood(v.x,gy,4,.5);dust(v.x,gy,3);shake(Math.min(vy/260,2))}
       }
       v.x=clamp(v.x,3,W-3);
@@ -342,7 +386,7 @@ function ragTick(rd,dt){
 function ragWalls(rd){
   if(rd.stuck)return;
   const sk=rd.verts[0];
-  const vx=(sk.x-sk.px)*60;
+  const vx=(sk.x-sk.px)/RAG_DT;   // px/s via the fixed step
   if(Math.abs(vx)>200){
     for(const norm of[1,-1]){
       const atWall=norm>0?sk.x-sk.r<3:sk.x+sk.r>W-3;
@@ -374,7 +418,96 @@ function ragDraw(rd){
   }else drawSkull(p,sk.x|0,sk.y|0,3.5,true);
 }
 
+// ---------------------------------------------------------------- platforms
+// Shared one-way, swept platform landing for ACTOR bodies (player + enemies).
+// Rules, identical for every actor:
+//  - Upward motion is rejected (vy < 0): rising actors pass through platforms.
+//  - The platform plane must be crossed between prevY (before the move) and
+//    y (after the move) — a swept segment test, so even high-velocity falls
+//    cannot tunnel through a platform (no per-frame position sampling).
+//  - Horizontal overlap is required: the actor's x must lie strictly inside
+//    the platform's x extent.
+// Returns the highest (smallest y) crossed platform surface, or null.
+//
+// Scope note (Phase 2C): corpses/ragdolls do NOT use this helper. Ragdoll
+// vertices keep their existing per-vertex platform response in 40-ragdoll.js
+// (owned by Phase 2D); this helper applies to actor bodies only.
+function platSurfaceY(prevY,y,x,vy){
+  if(vy<0)return null;                       // reject upward motion
+  let hit=null;
+  for(const pl of PLAT)
+    if(x>pl.x&&x<pl.x+pl.w&&prevY<=pl.y+1&&y>=pl.y)
+      if(hit===null||pl.y<hit)hit=pl.y;
+  return hit;
+}
+// Surface to resolve against: ground unless a platform was crossed above it.
+function actorGroundY(prevY,y,x,vy){
+  const hit=platSurfaceY(prevY,y,x,vy);
+  return hit===null?GROUND:Math.min(GROUND,hit);
+}const ATK={
+  punch:{dur:.2,dmg:1,range:15,front:1,kb:[240,60],a0:.35,a1:.8,cd:0},
+  kick :{dur:.28,dmg:1,range:19,front:1,kb:[330,120],a0:.35,a1:.8,cd:0},
+  fly  :{dur:.32,dmg:1.4,range:17,front:1,kb:[360,90],a0:.35,a1:.8,cd:0},
+  spin :{dur:.34,dmg:1.3,range:24,front:0,kb:[300,150],a0:.35,a1:.8,cd:0},
+  stomp:{dur:.45,dmg:3,range:0,front:0,kb:[200,60],a0:.35,a1:.8,cd:0,stomp:1},
+  throw:{dur:.24,dmg:0,range:0,front:1,kb:[0,0],a0:.35,a1:.8,cd:0},
+};
+// Per-weapon move overrides, merged over the unarmed defaults above.
+// Each entry is a full cfg: reach (range), damage (dmg), knockback (kb),
+// duration (dur), active window (a0..a1 fractions of dur), cooldown (cd),
+// and the VFX id consumed by drawPlayerAttack (vfx).
+// Staff = longer, broad sweeping arc (hits front and back). Axe = slower, heavier hit.
+const WATK={
+  staff:{
+    punch:{dur:.3,dmg:1.6,range:30,front:0,kb:[330,150],a0:.28,a1:.78,cd:.12,vfx:'sweep'},
+    spin :{dur:.38,dmg:1.5,range:28,front:0,kb:[320,170],a0:.35,a1:.8,cd:.2,vfx:'sweep'},
+  },
+  axe:{
+    punch:{dur:.42,dmg:2.6,range:22,front:1,kb:[430,230],a0:.42,a1:.85,cd:.34,vfx:'cleave'},
+    spin :{dur:.44,dmg:1.8,range:20,front:0,kb:[360,190],a0:.4,a1:.85,cd:.4,vfx:'cleave'},
+  },
+};
+function wMove(w,st){return w&&WATK[w]&&WATK[w][st]||null}
+function playerAtk(st){
+  const P=G.player;
+  if(P.at||P.stagger>0||P.dead||(P.cdT||0)>0)return;
+  const w=P.weapon;
+  if(st==='punch'){
+    if(w==='star'){startAtk('throw');sfx.punch()}           // star stays a ranged throw
+    else if(wMove(w,'punch')){startAtk('punch',wMove(w,'punch'));w==='staff'?sfx.spin():sfx.kick()}
+    else{startAtk('punch');sfx.punch()}
+  }
+  else if(st==='kick'){
+    if(!P.onGround){startAtk('fly');P.vy=Math.max(P.vy,-40)}else startAtk('kick');
+    sfx.punch();
+  }
+  else if(st==='spin'){
+    const m=wMove(w,'spin');
+    if(m)startAtk('spin',m);else startAtk('spin');
+    sfx.spin();
+  }
+  else if(st==='stomp'){startAtk('stomp');P.vy=Math.max(P.vy,180);sfx.kick()}
+}
+function startAtk(name,cfg){
+  const P=G.player;
+  cfg=cfg||ATK[name];
+  P.at={name,cfg};P.hitDone=false;P.st=0;
+  P.cdT=0;
+  if(name==='throw'){
+    const h=armEnd(P,1);
+    G.props.push({kind:'star',x:h.x,y:h.y,vx:P.face*rr(320,380),vy:rr(-30,10),rot:0,vr:P.face*22,life:2.4,t:0,dir:P.face});
+  }
+  else if(!cfg.stomp&&P.onGround)P.vx+=P.face*(name==='punch'?90:name==='kick'?130:60);
+}
+function endAtk(){
+  const P=G.player;
+  P.cdT=P.at?.cfg?.cd||0;
+  P.at=null;P.chain=0;
+}
 // ---------------------------------------------------------------- player
+// Moved here from 41-platforms.js in Phase 2C so that file owns only
+// platform collision logic; 41-platforms.js now holds the shared swept
+// one-way landing helper (actorGroundY / platSurfaceY).
 function newPlayer(){
   return{x:240,y:GROUND,vx:0,vy:0,face:1,onGround:true,jumps:0,coyote:0,st:0,
     dead:false,at:null,chain:0,hp:3,inv:0,stagger:0,eye:true,
@@ -383,43 +516,11 @@ function newPlayer(){
     legP:[[2.4,0.2],[2.8,0.2]],legT:[[2.4,0.2],[2.8,0.2]],
     lean:0,leanT:0,maxJ:2};
 }
-const ATK={
-  punch:{dur:.2,dmg:1,range:15,front:1},
-  kick :{dur:.28,dmg:1,range:19,front:1},
-  fly  :{dur:.32,dmg:1.4,range:17,front:1},
-  spin :{dur:.34,dmg:1.3,range:24,front:0},
-  stomp:{dur:.45,dmg:3,range:0,front:0,stomp:1},
-  throw:{dur:.24,dmg:0,range:0,front:1},
-};
-function playerAtk(st){
-  const P=G.player;
-  if(P.at||P.stagger>0||P.dead)return;
-  if(st==='punch'){
-    if(P.weapon==='star'){startAtk('throw');sfx.punch()}
-    else{startAtk('punch');sfx.punch()}
-  }
-  else if(st==='kick'){
-    if(!P.onGround){startAtk('fly');P.vy=Math.max(P.vy,-40)}else startAtk('kick');
-    sfx.punch();
-  }
-  else if(st==='spin'){startAtk('spin');sfx.spin()}
-  else if(st==='stomp'){startAtk('stomp');P.vy=Math.max(P.vy,180);sfx.kick()}
-}
-function startAtk(name){
-  const P=G.player;
-  P.at={name,cfg:ATK[name]};P.hitDone=false;P.st=0;
-  if(name==='throw'){
-    const h=armEnd(P,1);
-    G.props.push({kind:'star',x:h.x,y:h.y,vx:P.face*rr(320,380),vy:rr(-30,10),rot:0,vr:P.face*22,life:2.4,t:0,dir:P.face});
-  }
-  else if(!ATK[name].stomp&&P.onGround)P.vx+=P.face*(name==='punch'?90:name==='kick'?130:60);
-}
-function endAtk(){G.player.at=null;G.player.chain=0}
-
 function playerTick(dt){
   const P=G.player;
   if(P.dead)return;
   P.inv-=dt;P.stagger-=dt;P.coyote-=dt;P.st+=dt;
+  if(P.cdT>0)P.cdT-=dt;
   const L=keys.KeyA||keys.ArrowLeft,R=keys.KeyD||keys.ArrowRight;
   const inAtk=P.at&&P.at.name!=='fly';
   let ax=0;
@@ -452,9 +553,9 @@ function playerTick(dt){
   const prevY=P.y;
   P.x+=P.vx*dt;P.y+=P.vy*dt;
   P.x=clamp(P.x,6,W-6);
-  let gy=GROUND;
-  for(const pl of PLAT)if(P.x>pl.x&&P.x<pl.x+pl.w&&prevY<=pl.y+1&&P.y>=pl.y&&P.vy>=0)
-    gy=Math.min(gy,pl.y);
+  // Shared swept one-way platform landing (41-platforms.js): rejects upward
+  // motion, catches high-speed downward crossings, requires horizontal overlap.
+  const gy=actorGroundY(prevY,P.y,P.x,P.vy);
   if(P.y>=gy){
     if(!P.onGround){
       if(P.at&&P.at.name==='stomp')stompLand();
@@ -465,7 +566,7 @@ function playerTick(dt){
   // attack windows
   if(P.at){
     const a=P.at,c=a.cfg,tt=P.st/c.dur;
-    if(tt>=.35&&tt<=.8&&!a.hitDone)hitWindow(a,c);
+    if(tt>=c.a0&&tt<=c.a1&&!a.hitDone)hitWindow(a,c);
     if(P.at&&tt>=1)endAtk();
   }
   // pose targets
@@ -539,10 +640,9 @@ function hitWindow(a,c){
   }
   if(!hitAny.length)return;
   a.hitDone=true;
-  const KB={punch:[240,60],kick:[330,120],fly:[360,90],spin:[300,150],stomp:[200,60]}[a.name];
   for(const e of hitAny){
     const dir=sign(e.x-P.x)||P.face;
-    hurtEnemy(e,c.dmg,dir,KB[0],KB[1],a.name);
+    hurtEnemy(e,c.dmg,dir,c.kb[0],c.kb[1],a.name);
   }
   hitStop(a.name==='stomp'?.09:.045);
   shake(a.name==='spin'?4:3);
@@ -581,7 +681,7 @@ function playerDie(){
   blood(P.x,P.y-12,26,1.2);stampSpray(P.x,P.y-12,sign(P.vx)||P.face,20);
   G.corpses.push(newRagdoll({x:P.x,y:P.y,face:P.face,lean:0,ragColor:C.ink},P.vx,-200));
   slow(.25,1.1);flash(C.red);shake(6);sfx.gib();
-  setTimeout(()=>{if(G.mode==='play')gameOver()},800);
+  scheduleGameOver();
 }
 function addCombo(){
   G.combo++;G.comboT=1.8;
@@ -617,14 +717,22 @@ function enemyTick(e,dt){
   if(e.dead)return;
   // falling / knocked down
   if(e.falling){
+    const prevY=e.y;   // capture before integration for the swept crossing test
     e.vy+=GRAV*dt;e.y+=e.vy*dt;e.x+=e.vx*dt;e.vx*=.98;
     e.lean=clamp(e.lean+dt*6*sign(e.vx||1),-1.6,1.6);
     if((e.x<6&&e.vx<-140)||(e.x>W-6&&e.vx>140)){wallSplatEnemy(e);return}
     e.x=clamp(e.x,6,W-6);
-    if(e.y>=GROUND){
-      e.y=GROUND;e.vy=-e.vy*.3;e.vx*=.5;
-      blood(e.x,GROUND-4,3,.4);
-      if(Math.abs(e.vy)<80){e.vy=0;e.falling=false;e.state='getup';e.st=0;shake(1.5);dust(e.x,GROUND,4)}
+    // Shared swept one-way platform landing (41-platforms.js): knocked-down
+    // enemies resolve against platforms too, not just the ground. Upward
+    // bounce velocity is rejected by the helper so the bounce passes through
+    // platforms; the high-velocity downward crossing is still caught.
+    let gy=GROUND;
+    const plY=platSurfaceY(prevY,e.y,e.x,e.vy);
+    if(plY!==null)gy=plY;
+    if(e.y>=gy){
+      e.y=gy;e.vy=-e.vy*.3;e.vx*=.5;
+      blood(e.x,gy-4,3,.4);
+      if(Math.abs(e.vy)<80){e.vy=0;e.falling=false;e.state='getup';e.st=0;shake(1.5);dust(e.x,gy,4)}
     }
     // bowl: smash into standing enemies (skewer gag)
     for(const o of G.enemies)if(o!==e&&!o.dead&&!o.falling&&o.state!=='getup'&&
@@ -746,8 +854,10 @@ function enemyTick(e,dt){
   const prevY=e.y;
   e.vy+=GRAV*dt;e.x+=e.vx*dt;e.y+=e.vy*dt;
   e.onGround=false;
-  let gy=GROUND;
-  for(const pl of PLAT)if(e.x>pl.x&&e.x<pl.x+pl.w&&prevY<=pl.y+1&&e.y>=pl.y&&e.vy>=0)gy=Math.min(gy,pl.y);
+  // Shared swept one-way platform landing (41-platforms.js): the rising hop
+  // (vy<0) is rejected, so enemies hop through platforms from below and can
+  // chase the player onto platforms; the falling crossing lands on them.
+  const gy=actorGroundY(prevY,e.y,e.x,e.vy);
   if(e.y>=gy){e.y=gy;e.vy=0;e.onGround=true}
   e.x=clamp(e.x,5,W-5);
   poseLerp(e,dt);
@@ -1084,6 +1194,42 @@ function popsDraw(){
   p.textAlign='left';p.font=FONT;
 }
 
+
+// ---------------------------------------------------------------- simulation
+function simulateFrame(dt){
+  if(G.mode==='play'&&!G.paused){
+    // True pause: when paused, NO simulation state advances at all —
+    // hitStop/slow-mo recovery, particles, pops, ragdolls, decals, timers,
+    // and the delayed game-over deadline (G.goAt, simulation-time based).
+    if(G.hitStop>0){G.hitStop-=dt;dt*=.08}
+    if(G.timeScale<1){G.slowAccum+=dt;G.timeScale=Math.min(1,.25+.75*(G.slowAccum/G.slowTotal))}
+    const sdt=dt*G.timeScale;
+    G.time+=sdt;
+    playerTick(sdt);
+    for(const e of G.enemies)enemyTick(e,sdt);
+    propsTick(sdt);particlesTick(sdt);waveTick(sdt);
+    for(const rd of G.corpses){ragTick(rd,sdt);ragWalls(rd)}
+    if(G.corpses.length>36)G.corpses.splice(0,G.corpses.length-36);
+    for(const d of G.decals)d.life-=sdt;
+    G.decals=G.decals.filter(d=>d.life>0);
+    if(G.comboT>0){G.comboT-=sdt;if(G.comboT<=0)G.combo=0}
+    if(SAY.t>0)SAY.t-=sdt;
+    popsTick(dt);
+    G.enemies=G.enemies.filter(e=>!e.dead||G.time-e.deadAt<.2);
+    // Delayed game-over (scheduleGameOver): simulation-time deadline, so it
+    // freezes with pause and resets on world restart (resetWorld).
+    if(G.goAt&&G.time>=G.goAt){G.goAt=0;gameOver()}
+  }else if(G.mode!=='play'){
+    // Title/over screens keep their ambient fx ticking (unchanged behavior).
+    particlesTick(dt);popsTick(dt);for(const rd of G.corpses)ragTick(rd,dt)
+  }
+  // Consume queued input edges once per simulation tick. Runs even while
+  // paused so a key pressed during pause cannot leak into gameplay after
+  // unpausing. A render frame with zero simulation ticks (2D accumulator)
+  // never calls simulateFrame, so its edges are retained for the next tick.
+  for(const k in pressed)delete pressed[k];
+  return dt;
+}
 // ---------------------------------------------------------------- flow
 const titleEl=document.getElementById('title'),overEl=document.getElementById('over'),statsEl=document.getElementById('stats');
 function onSpace(){
@@ -1100,9 +1246,14 @@ function resetWorld(){
   G.stats={kills:0,wave:0};
   G.player=newPlayer();
   G.timeScale=1;G.slowAccum=0;G.hitStop=0;G.shakeT=0;G.shakeMax=0;
+  G.goAt=0;   // cancel any pending delayed game-over from the previous run
   SAY={t:0,txt:''};
 }
 function startGame(){resetWorld();G.mode='play';G.paused=false;nextWave()}
+// Simulation-time deadline instead of a wall-clock setTimeout, so pause
+// freezes the pending game-over. Checked in simulateFrame; cleared here on
+// world restart. playerDie() in 60-player.js still calls this site unchanged.
+function scheduleGameOver(){G.goAt=G.time+.8}
 function gameOver(){
   G.mode='over';
   const S=G.stats;
@@ -1111,33 +1262,12 @@ function gameOver(){
     (G.best?'<br>best kills '+G.best:'');
   overEl.classList.remove('hidden');
 }
-
-// ---------------------------------------------------------------- main loop
-let last=0;
-function loop(ms){
-  requestAnimationFrame(loop);
-  if(!last)last=ms;
-  let dt=Math.min(.033,(ms-last)/1000);last=ms;
-  if(G.hitStop>0){G.hitStop-=dt;dt*=.08}
-  if(G.timeScale<1){G.slowAccum+=dt;G.timeScale=Math.min(1,.25+.75*(G.slowAccum/G.slowTotal))}
-  const sdt=dt*G.timeScale;
-  if(G.mode==='play'&&!G.paused){
-    G.time+=sdt;
-    playerTick(sdt);
-    for(const e of G.enemies)enemyTick(e,sdt);
-    propsTick(sdt);particlesTick(sdt);waveTick(sdt);
-    for(const rd of G.corpses){ragTick(rd,sdt);ragWalls(rd)}
-    if(G.corpses.length>36)G.corpses.splice(0,G.corpses.length-36);
-    for(const d of G.decals)d.life-=sdt;
-    G.decals=G.decals.filter(d=>d.life>0);
-    if(G.comboT>0){G.comboT-=sdt;if(G.comboT<=0)G.combo=0}
-    if(SAY.t>0)SAY.t-=sdt;
-    popsTick(dt);
-    G.enemies=G.enemies.filter(e=>!e.dead||G.time-e.deadAt<.2);
-  }else{particlesTick(dt);popsTick(dt);for(const rd of G.corpses)ragTick(rd,dt)}
+function renderFrame(dt){
   // render
   g.save();
-  if(G.shakeT>0){
+  // Shake timer is a pause-gated visual timer: frozen (and no random jitter)
+  // while paused; otherwise it decays and applies screen shake as before.
+  if(G.shakeT>0&&!G.paused){
     G.shakeT-=dt;
     const m=G.shakeMax*.7;
     g.translate(Math.round(rr(-1,1)*m),Math.round(rr(-1,1)*m));
@@ -1161,38 +1291,59 @@ function loop(ms){
       drawStick(g,{x:P.x,y:P.y,face:P.face,lean:P.lean,arm:P.armP,leg:P.legP,color:C.ink,eye:P.eye,
         eyeDot:C.white,weapon:P.weapon,wArm:P.wArm,spinA:P.spinA,band:P.band});
     }
-    if(P.at){
-      const nm=P.at.name,c=ATK[nm],tt=P.st/c.dur;
-      g.strokeStyle=C.ink;g.fillStyle=C.ink;g.lineWidth=1;
-      if(nm==='punch'){
-        const ext=clamp(1-Math.abs(tt-.5)*2,0,1);
-        g.fillRect((P.x+P.face*6)|0,(P.y-13)|0,P.face*(2+10*ext),1);
-      }else if(nm==='kick'||nm==='fly'){
-        g.beginPath();
-        if(P.face>0)g.arc(P.x,P.y-10,14,-.6,.6);else g.arc(P.x,P.y-10,14,Math.PI-.6,Math.PI+.6);
-        g.stroke();
-      }else if(nm==='spin'){
-        const R=P.weapon?20:16;
-        g.beginPath();g.arc(P.x,P.y-11,R,tt*TAU*2,tt*TAU*2+2);g.stroke();
-        g.beginPath();g.arc(P.x,P.y-11,R-5,tt*TAU*2+3,tt*TAU*2+5);g.stroke();
-      }else if(nm==='stomp'){
-        for(let i=0;i<3;i++)g.fillRect((P.x-4+i*4)|0,(P.y+2)|0,1,4);
-      }
-    }
+    drawPlayerAttack(g,P);
   }
   particlesDraw();
   popsDraw();
   g.restore();
-  if(G.flashT>0){G.flashT-=dt;g.fillStyle=G.flashC;g.globalAlpha=.35;g.fillRect(0,0,W,H);g.globalAlpha=1}
+  if(G.flashT>0){
+    if(!G.paused)G.flashT-=dt;   // pause-gated: freeze the flash timer while paused
+    g.fillStyle=G.flashC;g.globalAlpha=.35;g.fillRect(0,0,W,H);g.globalAlpha=1
+  }
   hud();
   flush();
-  for(const k in pressed)delete pressed[k];
+}
+// 2D: fixed-step simulation accumulator. The simulation only ever advances
+// in FIXED_STEP ticks (matching the ragdoll Verlet solver's RAG_DT); rendering
+// happens exactly once per RAF with the clamped real frame dt.
+const FIXED_STEP=1/60;        // simulation tick
+const MAX_STEPS=4;            // hard cap on catch-up ticks per frame
+const MAX_FRAME_DT=FIXED_STEP*MAX_STEPS; // bounded frame delta (hidden-tab resume, long GC)
+let last=0,acc=0;
+function loop(ms){
+  requestAnimationFrame(loop);
+  if(!last)last=ms;
+  let dt=(ms-last)/1000;last=ms;
+  if(dt<0)dt=0;
+  // Bound the frame delta so a hidden-tab resume / stall cannot burst the
+  // simulation; leftover time beyond the step cap is discarded below.
+  if(dt>MAX_FRAME_DT)dt=MAX_FRAME_DT;   // clamp render dt for pause/flash timers too
+  if(G.paused){
+    // True pause: discard accumulated time and consume queued input edges
+    // without advancing the frozen world (simulateFrame(0) clears `pressed`).
+    acc=0;
+    simulateFrame(0);
+  }else{
+    acc+=dt;
+    let steps=0;
+    while(acc>=FIXED_STEP-1e-9&&steps<MAX_STEPS){
+      // simulateFrame consumes the queued pressed edges exactly once per tick;
+      // a frame with zero steps below never calls it, so edges are retained.
+      simulateFrame(FIXED_STEP);
+      acc-=FIXED_STEP;
+      if(acc<0)acc=0;
+      steps++;
+    }
+    // Spiral-of-death guard: if we hit the step cap with time still owed,
+    // drop the excess instead of carrying it into the next frames.
+    if(acc>FIXED_STEP)acc=FIXED_STEP;
+  }
+  renderFrame(dt);
 }
 resetWorld();
 requestAnimationFrame(loop);
 
 })();
-
 </script>
 </body>
 </html>

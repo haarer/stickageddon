@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>STICKAGEDDON</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#161616}
+*{margin:0;box-sizing:border-box}
+html,body{height:100%}
+body{background:#0c0c0c;display:flex;align-items:center;justify-content:center;font-family:"Courier New",monospace;color:var(--ink)}
+#wrap{position:relative;width:min(96vw,170vh);aspect-ratio:16/9}
+canvas{width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;background:#efece0;display:block}
+.ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(239,236,224,.94);text-align:center;gap:12px}
+.hidden{display:none}
+h1{font:900 clamp(26px,6vw,64px)/1 "Arial Black",Impact,sans-serif;letter-spacing:.05em}
+h1 em{color:#b22215;font-style:normal}
+.sub{font-weight:700;letter-spacing:.35em;font-size:clamp(9px,1.3vw,14px)}
+.ctrl{font-size:clamp(9px,1.15vw,13px);line-height:2.1}
+.ctrl b{display:inline-block;border:2px solid var(--ink);border-radius:3px;padding:0 6px;margin:0 2px;font-weight:900}
+.blink{animation:bl 1s steps(2) infinite;font-weight:900;margin-top:6px;font-size:clamp(10px,1.3vw,15px)}
+@keyframes bl{50%{opacity:0}}
+#over h1{color:#b22215}
+#stats{font-size:clamp(10px,1.5vw,16px);font-weight:700;line-height:1.9}
+.dead{font-size:clamp(9px,1.1vw,12px);color:#777}
+</style>
+</head>
+<body>
+<div id="wrap">
+ <canvas id="c" width="480" height="270"></canvas>
+ <div id="title" class="ov">
+  <h1>STICK<em>A</em>GEDDON</h1>
+  <div class="sub">KUNG FU &middot; PIXEL BRUTALITY</div>
+  <div class="ctrl">
+   <b>A</b><b>D</b> move &nbsp; <b>SPACE</b> jump &nbsp; <b>B</b> punch &nbsp; <b>N</b> kick &nbsp; <b>M</b> spin<br>
+   in the air: <b>B</b>/<b>N</b> flying kick &nbsp; <b>M</b> stomp &nbsp;&middot;&nbsp; chain hits into a combo, bowl enemies into each other<br>
+   <b>B</b> with shurikens throws stars &middot; grab weapons enemies drop: staff &middot; axe &middot; shurikens
+  </div>
+  <div class="blink">PRESS SPACE</div>
+  <div class="dead">P pause &middot; T mute &middot; they are coming for your limbs</div>
+ </div>
+ <div id="over" class="ov hidden">
+  <h1>YOU GOT GIBBED</h1>
+  <div id="stats"></div>
+  <div class="blink">PRESS SPACE FOR ONE MORE</div>
+ </div>
+</div>
+<script>
+/*__STICKAGEDDON_GAME_SCRIPT__*/
+</script>
+</body>
+</html>
